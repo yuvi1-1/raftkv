@@ -1,0 +1,64 @@
+# Five-node Raft KV cluster. Host ports 7001-7005 map to nodes 1-5.
+#   make docker-up
+#   RAFTKV_PEERS=1=127.0.0.1:7001,2=127.0.0.1:7002,3=127.0.0.1:7003,4=127.0.0.1:7004,5=127.0.0.1:7005 ./bin/raftkv-cli status
+#   ./scripts/chaos-docker.sh 60
+name: raftkv
+services:
+  raft1:
+    build: { context: .., dockerfile: deploy/Dockerfile }
+    image: raftkv:latest
+    container_name: raft1
+    hostname: raft1
+    command: ["--id", "1", "--listen", "0.0.0.0:7000", "--peers", "1=raft1:7000,2=raft2:7000,3=raft3:7000,4=raft4:7000,5=raft5:7000", "--data", "/data", "--enable-fault-injection"]
+    ports: ["7001:7000"]
+    volumes: ["raft1:/data"]
+    networks: [raftnet]
+    restart: "no"
+  raft2:
+    build: { context: .., dockerfile: deploy/Dockerfile }
+    image: raftkv:latest
+    container_name: raft2
+    hostname: raft2
+    command: ["--id", "2", "--listen", "0.0.0.0:7000", "--peers", "1=raft1:7000,2=raft2:7000,3=raft3:7000,4=raft4:7000,5=raft5:7000", "--data", "/data", "--enable-fault-injection"]
+    ports: ["7002:7000"]
+    volumes: ["raft2:/data"]
+    networks: [raftnet]
+    restart: "no"
+  raft3:
+    build: { context: .., dockerfile: deploy/Dockerfile }
+    image: raftkv:latest
+    container_name: raft3
+    hostname: raft3
+    command: ["--id", "3", "--listen", "0.0.0.0:7000", "--peers", "1=raft1:7000,2=raft2:7000,3=raft3:7000,4=raft4:7000,5=raft5:7000", "--data", "/data", "--enable-fault-injection"]
+    ports: ["7003:7000"]
+    volumes: ["raft3:/data"]
+    networks: [raftnet]
+    restart: "no"
+  raft4:
+    build: { context: .., dockerfile: deploy/Dockerfile }
+    image: raftkv:latest
+    container_name: raft4
+    hostname: raft4
+    command: ["--id", "4", "--listen", "0.0.0.0:7000", "--peers", "1=raft1:7000,2=raft2:7000,3=raft3:7000,4=raft4:7000,5=raft5:7000", "--data", "/data", "--enable-fault-injection"]
+    ports: ["7004:7000"]
+    volumes: ["raft4:/data"]
+    networks: [raftnet]
+    restart: "no"
+  raft5:
+    build: { context: .., dockerfile: deploy/Dockerfile }
+    image: raftkv:latest
+    container_name: raft5
+    hostname: raft5
+    command: ["--id", "5", "--listen", "0.0.0.0:7000", "--peers", "1=raft1:7000,2=raft2:7000,3=raft3:7000,4=raft4:7000,5=raft5:7000", "--data", "/data", "--enable-fault-injection"]
+    ports: ["7005:7000"]
+    volumes: ["raft5:/data"]
+    networks: [raftnet]
+    restart: "no"
+networks:
+  raftnet: {}
+volumes:
+  raft1: {}
+  raft2: {}
+  raft3: {}
+  raft4: {}
+  raft5: {}

@@ -1,0 +1,85 @@
+syntax = "proto3";
+
+package raftkv;
+
+option go_package = "github.com/yuvi1-1/raftkv/proto;pb";
+
+// Peer-to-peer Raft transport. Raft messages are encoded by the raft
+// package's own codec so the consensus core stays dependency-free.
+service Raft {
+  rpc Send(MessageBatch) returns (Empty);
+}
+
+message MessageBatch {
+  repeated bytes msgs = 1;
+}
+
+message Empty {}
+
+// Client API.
+service KV {
+  rpc Do(Request) returns (Response);
+  rpc Status(Empty) returns (StatusResponse);
+  rpc ChangeMembership(MembershipRequest) returns (Response);
+  // Fault injection for local chaos testing (disabled unless the server is
+  // started with --enable-fault-injection).
+  rpc SetPartition(PartitionRequest) returns (Empty);
+}
+
+enum Op {
+  OP_UNSPECIFIED = 0;
+  PUT = 1;
+  GET = 2;
+  DELETE = 3;
+  CAS = 4;
+}
+
+message Request {
+  uint64 client_id = 1;
+  uint64 seq = 2;
+  Op op = 3;
+  string key = 4;
+  bytes value = 5;
+  bytes expected = 6;
+  bool expect_absent = 7;
+}
+
+enum Status {
+  STATUS_UNSPECIFIED = 0;
+  OK = 1;
+  NOT_LEADER = 2;
+  RETRY = 3;
+  ERROR = 4;
+}
+
+message Response {
+  Status status = 1;
+  uint64 leader_id = 2;
+  bytes value = 3;
+  bool found = 4;
+  bool ok = 5;
+  string error = 6;
+}
+
+message StatusResponse {
+  uint64 id = 1;
+  uint64 term = 2;
+  uint64 leader = 3;
+  string state = 4;
+  uint64 commit = 5;
+  uint64 applied = 6;
+  uint64 last_index = 7;
+  uint64 snap_index = 8;
+  repeated uint64 voters = 9;
+  uint64 keys = 10;
+}
+
+message MembershipRequest {
+  bool add = 1;
+  uint64 node_id = 2;
+}
+
+message PartitionRequest {
+  // Peers this node must not exchange Raft messages with. Empty = healed.
+  repeated uint64 blocked = 1;
+}

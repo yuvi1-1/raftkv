@@ -1,0 +1,31 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Unit + simulation tests (race detector)
+        run: go test -race ./...
+      - name: Determinism check
+        run: go test ./sim -run TestDeterminism -count=1
+      - name: Seed sweep (CI-sized)
+        run: go test ./sim -run TestSweep -count=1 -seeds=500 -timeout 30m
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: golangci/golangci-lint-action@v8
+        with:
+          version: latest

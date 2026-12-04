@@ -1,0 +1,7 @@
+/bin/
+/data/
+*.test
+*.out
+coverage.*
+/results/*.html
+.DS_Store
