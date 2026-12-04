@@ -31,6 +31,9 @@ func main() {
 	batch := flag.Int("batch", 256, "max requests per fsync / entries per AppendEntries (1 = no batching)")
 	inflight := flag.Int("inflight", 64, "max pipelined AppendEntries per follower")
 	faults := flag.Bool("enable-fault-injection", false, "allow the SetPartition RPC (testing only)")
+	group := flag.Uint64("group", 0, "sharded mode: this node's Raft group ID (0 = unsharded)")
+	controller := flag.String("controller", "", "sharded mode: controller cluster peers 1=host:port,...")
+	groups := flag.String("groups", "", "sharded mode: every group's peers \"1:1=h:p,2=h:p;2:1=h:p,...\"")
 	flag.Parse()
 
 	logger := log.New(os.Stderr, "", log.LstdFlags|log.Lmicroseconds)
@@ -59,7 +62,18 @@ func main() {
 	if *data == "" {
 		*data = "./data/" + flag.Lookup("id").Value.String()
 	}
+	var ctrl map[uint64]string
+	var dir map[uint64]map[uint64]string
+	if *group > 0 {
+		if ctrl, err = server.ParsePeers(*controller); err != nil || len(ctrl) == 0 {
+			logger.Fatalf("--group needs --controller: %v", err)
+		}
+		if dir, err = server.ParseDirectory(*groups); err != nil {
+			logger.Fatal(err)
+		}
+	}
 	s, err := server.Start(server.Config{
+		Group: *group, Controller: ctrl, Directory: dir,
 		ID: *id, Listen: *listen, Peers: pm, InitialMembers: initial, DataDir: *data,
 		Tick: *tick, SnapshotEvery: *snapEvery, MaxBatch: *batch, MaxInflight: *inflight,
 		FaultInjection: *faults, Logger: logger,

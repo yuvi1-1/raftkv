@@ -84,6 +84,8 @@ const (
 	Status_NOT_LEADER         Status = 2
 	Status_RETRY              Status = 3
 	Status_ERROR              Status = 4
+	// Sharded mode: this group does not serve the key's shard right now.
+	Status_WRONG_GROUP Status = 5
 )
 
 // Enum value maps for Status.
@@ -94,6 +96,7 @@ var (
 		2: "NOT_LEADER",
 		3: "RETRY",
 		4: "ERROR",
+		5: "WRONG_GROUP",
 	}
 	Status_value = map[string]int32{
 		"STATUS_UNSPECIFIED": 0,
@@ -101,6 +104,7 @@ var (
 		"NOT_LEADER":         2,
 		"RETRY":              3,
 		"ERROR":              4,
+		"WRONG_GROUP":        5,
 	}
 )
 
@@ -388,17 +392,22 @@ func (x *Response) GetError() string {
 }
 
 type StatusResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            uint64                 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
-	Term          uint64                 `protobuf:"varint,2,opt,name=term,proto3" json:"term,omitempty"`
-	Leader        uint64                 `protobuf:"varint,3,opt,name=leader,proto3" json:"leader,omitempty"`
-	State         string                 `protobuf:"bytes,4,opt,name=state,proto3" json:"state,omitempty"`
-	Commit        uint64                 `protobuf:"varint,5,opt,name=commit,proto3" json:"commit,omitempty"`
-	Applied       uint64                 `protobuf:"varint,6,opt,name=applied,proto3" json:"applied,omitempty"`
-	LastIndex     uint64                 `protobuf:"varint,7,opt,name=last_index,json=lastIndex,proto3" json:"last_index,omitempty"`
-	SnapIndex     uint64                 `protobuf:"varint,8,opt,name=snap_index,json=snapIndex,proto3" json:"snap_index,omitempty"`
-	Voters        []uint64               `protobuf:"varint,9,rep,packed,name=voters,proto3" json:"voters,omitempty"`
-	Keys          uint64                 `protobuf:"varint,10,opt,name=keys,proto3" json:"keys,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Id        uint64                 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	Term      uint64                 `protobuf:"varint,2,opt,name=term,proto3" json:"term,omitempty"`
+	Leader    uint64                 `protobuf:"varint,3,opt,name=leader,proto3" json:"leader,omitempty"`
+	State     string                 `protobuf:"bytes,4,opt,name=state,proto3" json:"state,omitempty"`
+	Commit    uint64                 `protobuf:"varint,5,opt,name=commit,proto3" json:"commit,omitempty"`
+	Applied   uint64                 `protobuf:"varint,6,opt,name=applied,proto3" json:"applied,omitempty"`
+	LastIndex uint64                 `protobuf:"varint,7,opt,name=last_index,json=lastIndex,proto3" json:"last_index,omitempty"`
+	SnapIndex uint64                 `protobuf:"varint,8,opt,name=snap_index,json=snapIndex,proto3" json:"snap_index,omitempty"`
+	Voters    []uint64               `protobuf:"varint,9,rep,packed,name=voters,proto3" json:"voters,omitempty"`
+	Keys      uint64                 `protobuf:"varint,10,opt,name=keys,proto3" json:"keys,omitempty"`
+	// Sharded mode.
+	Group         uint64   `protobuf:"varint,11,opt,name=group,proto3" json:"group,omitempty"`
+	ConfigNum     uint64   `protobuf:"varint,12,opt,name=config_num,json=configNum,proto3" json:"config_num,omitempty"`
+	Serving       []uint32 `protobuf:"varint,13,rep,packed,name=serving,proto3" json:"serving,omitempty"`
+	Pulling       []uint32 `protobuf:"varint,14,rep,packed,name=pulling,proto3" json:"pulling,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -503,6 +512,138 @@ func (x *StatusResponse) GetKeys() uint64 {
 	return 0
 }
 
+func (x *StatusResponse) GetGroup() uint64 {
+	if x != nil {
+		return x.Group
+	}
+	return 0
+}
+
+func (x *StatusResponse) GetConfigNum() uint64 {
+	if x != nil {
+		return x.ConfigNum
+	}
+	return 0
+}
+
+func (x *StatusResponse) GetServing() []uint32 {
+	if x != nil {
+		return x.Serving
+	}
+	return nil
+}
+
+func (x *StatusResponse) GetPulling() []uint32 {
+	if x != nil {
+		return x.Pulling
+	}
+	return nil
+}
+
+type ShardRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ConfigNum     uint64                 `protobuf:"varint,1,opt,name=config_num,json=configNum,proto3" json:"config_num,omitempty"`
+	Shard         uint32                 `protobuf:"varint,2,opt,name=shard,proto3" json:"shard,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ShardRequest) Reset() {
+	*x = ShardRequest{}
+	mi := &file_proto_raftkv_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ShardRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ShardRequest) ProtoMessage() {}
+
+func (x *ShardRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_raftkv_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ShardRequest.ProtoReflect.Descriptor instead.
+func (*ShardRequest) Descriptor() ([]byte, []int) {
+	return file_proto_raftkv_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *ShardRequest) GetConfigNum() uint64 {
+	if x != nil {
+		return x.ConfigNum
+	}
+	return 0
+}
+
+func (x *ShardRequest) GetShard() uint32 {
+	if x != nil {
+		return x.Shard
+	}
+	return 0
+}
+
+type ShardResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Ok            bool                   `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
+	Data          []byte                 `protobuf:"bytes,2,opt,name=data,proto3" json:"data,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ShardResponse) Reset() {
+	*x = ShardResponse{}
+	mi := &file_proto_raftkv_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ShardResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ShardResponse) ProtoMessage() {}
+
+func (x *ShardResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_raftkv_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ShardResponse.ProtoReflect.Descriptor instead.
+func (*ShardResponse) Descriptor() ([]byte, []int) {
+	return file_proto_raftkv_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *ShardResponse) GetOk() bool {
+	if x != nil {
+		return x.Ok
+	}
+	return false
+}
+
+func (x *ShardResponse) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
 type MembershipRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Add           bool                   `protobuf:"varint,1,opt,name=add,proto3" json:"add,omitempty"`
@@ -513,7 +654,7 @@ type MembershipRequest struct {
 
 func (x *MembershipRequest) Reset() {
 	*x = MembershipRequest{}
-	mi := &file_proto_raftkv_proto_msgTypes[5]
+	mi := &file_proto_raftkv_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -525,7 +666,7 @@ func (x *MembershipRequest) String() string {
 func (*MembershipRequest) ProtoMessage() {}
 
 func (x *MembershipRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_raftkv_proto_msgTypes[5]
+	mi := &file_proto_raftkv_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -538,7 +679,7 @@ func (x *MembershipRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MembershipRequest.ProtoReflect.Descriptor instead.
 func (*MembershipRequest) Descriptor() ([]byte, []int) {
-	return file_proto_raftkv_proto_rawDescGZIP(), []int{5}
+	return file_proto_raftkv_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *MembershipRequest) GetAdd() bool {
@@ -565,7 +706,7 @@ type PartitionRequest struct {
 
 func (x *PartitionRequest) Reset() {
 	*x = PartitionRequest{}
-	mi := &file_proto_raftkv_proto_msgTypes[6]
+	mi := &file_proto_raftkv_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -577,7 +718,7 @@ func (x *PartitionRequest) String() string {
 func (*PartitionRequest) ProtoMessage() {}
 
 func (x *PartitionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_raftkv_proto_msgTypes[6]
+	mi := &file_proto_raftkv_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -590,7 +731,7 @@ func (x *PartitionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PartitionRequest.ProtoReflect.Descriptor instead.
 func (*PartitionRequest) Descriptor() ([]byte, []int) {
-	return file_proto_raftkv_proto_rawDescGZIP(), []int{6}
+	return file_proto_raftkv_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *PartitionRequest) GetBlocked() []uint64 {
@@ -623,7 +764,7 @@ const file_proto_raftkv_proto_rawDesc = "" +
 	"\x05value\x18\x03 \x01(\fR\x05value\x12\x14\n" +
 	"\x05found\x18\x04 \x01(\bR\x05found\x12\x0e\n" +
 	"\x02ok\x18\x05 \x01(\bR\x02ok\x12\x14\n" +
-	"\x05error\x18\x06 \x01(\tR\x05error\"\xfe\x01\n" +
+	"\x05error\x18\x06 \x01(\tR\x05error\"\xe7\x02\n" +
 	"\x0eStatusResponse\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12\x12\n" +
 	"\x04term\x18\x02 \x01(\x04R\x04term\x12\x16\n" +
@@ -637,7 +778,19 @@ const file_proto_raftkv_proto_rawDesc = "" +
 	"snap_index\x18\b \x01(\x04R\tsnapIndex\x12\x16\n" +
 	"\x06voters\x18\t \x03(\x04R\x06voters\x12\x12\n" +
 	"\x04keys\x18\n" +
-	" \x01(\x04R\x04keys\">\n" +
+	" \x01(\x04R\x04keys\x12\x14\n" +
+	"\x05group\x18\v \x01(\x04R\x05group\x12\x1d\n" +
+	"\n" +
+	"config_num\x18\f \x01(\x04R\tconfigNum\x12\x18\n" +
+	"\aserving\x18\r \x03(\rR\aserving\x12\x18\n" +
+	"\apulling\x18\x0e \x03(\rR\apulling\"C\n" +
+	"\fShardRequest\x12\x1d\n" +
+	"\n" +
+	"config_num\x18\x01 \x01(\x04R\tconfigNum\x12\x14\n" +
+	"\x05shard\x18\x02 \x01(\rR\x05shard\"3\n" +
+	"\rShardResponse\x12\x0e\n" +
+	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x12\n" +
+	"\x04data\x18\x02 \x01(\fR\x04data\">\n" +
 	"\x11MembershipRequest\x12\x10\n" +
 	"\x03add\x18\x01 \x01(\bR\x03add\x12\x17\n" +
 	"\anode_id\x18\x02 \x01(\x04R\x06nodeId\",\n" +
@@ -649,21 +802,25 @@ const file_proto_raftkv_proto_rawDesc = "" +
 	"\x03GET\x10\x02\x12\n" +
 	"\n" +
 	"\x06DELETE\x10\x03\x12\a\n" +
-	"\x03CAS\x10\x04*N\n" +
+	"\x03CAS\x10\x04*_\n" +
 	"\x06Status\x12\x16\n" +
 	"\x12STATUS_UNSPECIFIED\x10\x00\x12\x06\n" +
 	"\x02OK\x10\x01\x12\x0e\n" +
 	"\n" +
 	"NOT_LEADER\x10\x02\x12\t\n" +
 	"\x05RETRY\x10\x03\x12\t\n" +
-	"\x05ERROR\x10\x0423\n" +
+	"\x05ERROR\x10\x04\x12\x0f\n" +
+	"\vWRONG_GROUP\x10\x0523\n" +
 	"\x04Raft\x12+\n" +
-	"\x04Send\x12\x14.raftkv.MessageBatch\x1a\r.raftkv.Empty2\xd8\x01\n" +
+	"\x04Send\x12\x14.raftkv.MessageBatch\x1a\r.raftkv.Empty2\xcf\x02\n" +
 	"\x02KV\x12'\n" +
 	"\x02Do\x12\x0f.raftkv.Request\x1a\x10.raftkv.Response\x12/\n" +
 	"\x06Status\x12\r.raftkv.Empty\x1a\x16.raftkv.StatusResponse\x12?\n" +
 	"\x10ChangeMembership\x12\x19.raftkv.MembershipRequest\x1a\x10.raftkv.Response\x127\n" +
-	"\fSetPartition\x12\x18.raftkv.PartitionRequest\x1a\r.raftkv.EmptyB$Z\"github.com/yuvi1-1/raftkv/proto;pbb\x06proto3"
+	"\fSetPartition\x12\x18.raftkv.PartitionRequest\x1a\r.raftkv.Empty\x129\n" +
+	"\n" +
+	"FetchShard\x12\x14.raftkv.ShardRequest\x1a\x15.raftkv.ShardResponse\x12:\n" +
+	"\vDeleteShard\x12\x14.raftkv.ShardRequest\x1a\x15.raftkv.ShardResponseB$Z\"github.com/yuvi1-1/raftkv/proto;pbb\x06proto3"
 
 var (
 	file_proto_raftkv_proto_rawDescOnce sync.Once
@@ -678,7 +835,7 @@ func file_proto_raftkv_proto_rawDescGZIP() []byte {
 }
 
 var file_proto_raftkv_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_proto_raftkv_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
+var file_proto_raftkv_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
 var file_proto_raftkv_proto_goTypes = []any{
 	(Op)(0),                   // 0: raftkv.Op
 	(Status)(0),               // 1: raftkv.Status
@@ -687,27 +844,33 @@ var file_proto_raftkv_proto_goTypes = []any{
 	(*Request)(nil),           // 4: raftkv.Request
 	(*Response)(nil),          // 5: raftkv.Response
 	(*StatusResponse)(nil),    // 6: raftkv.StatusResponse
-	(*MembershipRequest)(nil), // 7: raftkv.MembershipRequest
-	(*PartitionRequest)(nil),  // 8: raftkv.PartitionRequest
+	(*ShardRequest)(nil),      // 7: raftkv.ShardRequest
+	(*ShardResponse)(nil),     // 8: raftkv.ShardResponse
+	(*MembershipRequest)(nil), // 9: raftkv.MembershipRequest
+	(*PartitionRequest)(nil),  // 10: raftkv.PartitionRequest
 }
 var file_proto_raftkv_proto_depIdxs = []int32{
-	0, // 0: raftkv.Request.op:type_name -> raftkv.Op
-	1, // 1: raftkv.Response.status:type_name -> raftkv.Status
-	2, // 2: raftkv.Raft.Send:input_type -> raftkv.MessageBatch
-	4, // 3: raftkv.KV.Do:input_type -> raftkv.Request
-	3, // 4: raftkv.KV.Status:input_type -> raftkv.Empty
-	7, // 5: raftkv.KV.ChangeMembership:input_type -> raftkv.MembershipRequest
-	8, // 6: raftkv.KV.SetPartition:input_type -> raftkv.PartitionRequest
-	3, // 7: raftkv.Raft.Send:output_type -> raftkv.Empty
-	5, // 8: raftkv.KV.Do:output_type -> raftkv.Response
-	6, // 9: raftkv.KV.Status:output_type -> raftkv.StatusResponse
-	5, // 10: raftkv.KV.ChangeMembership:output_type -> raftkv.Response
-	3, // 11: raftkv.KV.SetPartition:output_type -> raftkv.Empty
-	7, // [7:12] is the sub-list for method output_type
-	2, // [2:7] is the sub-list for method input_type
-	2, // [2:2] is the sub-list for extension type_name
-	2, // [2:2] is the sub-list for extension extendee
-	0, // [0:2] is the sub-list for field type_name
+	0,  // 0: raftkv.Request.op:type_name -> raftkv.Op
+	1,  // 1: raftkv.Response.status:type_name -> raftkv.Status
+	2,  // 2: raftkv.Raft.Send:input_type -> raftkv.MessageBatch
+	4,  // 3: raftkv.KV.Do:input_type -> raftkv.Request
+	3,  // 4: raftkv.KV.Status:input_type -> raftkv.Empty
+	9,  // 5: raftkv.KV.ChangeMembership:input_type -> raftkv.MembershipRequest
+	10, // 6: raftkv.KV.SetPartition:input_type -> raftkv.PartitionRequest
+	7,  // 7: raftkv.KV.FetchShard:input_type -> raftkv.ShardRequest
+	7,  // 8: raftkv.KV.DeleteShard:input_type -> raftkv.ShardRequest
+	3,  // 9: raftkv.Raft.Send:output_type -> raftkv.Empty
+	5,  // 10: raftkv.KV.Do:output_type -> raftkv.Response
+	6,  // 11: raftkv.KV.Status:output_type -> raftkv.StatusResponse
+	5,  // 12: raftkv.KV.ChangeMembership:output_type -> raftkv.Response
+	3,  // 13: raftkv.KV.SetPartition:output_type -> raftkv.Empty
+	8,  // 14: raftkv.KV.FetchShard:output_type -> raftkv.ShardResponse
+	8,  // 15: raftkv.KV.DeleteShard:output_type -> raftkv.ShardResponse
+	9,  // [9:16] is the sub-list for method output_type
+	2,  // [2:9] is the sub-list for method input_type
+	2,  // [2:2] is the sub-list for extension type_name
+	2,  // [2:2] is the sub-list for extension extendee
+	0,  // [0:2] is the sub-list for field type_name
 }
 
 func init() { file_proto_raftkv_proto_init() }
@@ -721,7 +884,7 @@ func file_proto_raftkv_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_raftkv_proto_rawDesc), len(file_proto_raftkv_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   7,
+			NumMessages:   9,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

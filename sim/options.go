@@ -6,6 +6,7 @@ import (
 	"sort"
 
 	"github.com/yuvi1-1/raftkv/host"
+	"github.com/yuvi1-1/raftkv/shardkv"
 )
 
 // Bugs are the host's deliberately unsafe modes.
@@ -36,6 +37,12 @@ type Options struct {
 	CheckQuorum   bool
 	MaxMsgEntries int
 	MaxInflight   int
+
+	// Groups > 1 enables sharding: that many Raft groups, NShards shards,
+	// and a nemesis that adds/removes groups so shards keep moving.
+	Groups        int
+	InitialGroups int
+	ShardBugs     shardkv.Bugs
 
 	Bugs Bugs
 
@@ -87,6 +94,14 @@ var Scenarios = map[string]func(seed int64) Options{
 	"fastcrash": func(seed int64) Options {
 		return Options{Seed: seed, Nodes: 5, Duration: 4 * Second, Settle: 2 * Second, Clients: 2, Keys: 3,
 			Partitions: true, Drops: true, Crashes: true, FastCrashes: true, TornWrites: true,
+			CheckLinearizability: true, CheckLiveness: true}
+	},
+	// Stretch: 3 Raft groups, shards rebalanced as groups join and leave,
+	// all faults within every group; linearizability across moves.
+	"sharded": func(seed int64) Options {
+		return Options{Seed: seed, Nodes: 3, Groups: 3, InitialGroups: 2, Duration: 6 * Second, Settle: 4 * Second,
+			Clients: 4, Keys: 10, Partitions: true, Drops: true, Crashes: true, Pauses: true, TornWrites: true,
+			SnapshotEvery: 40, PreVote: true, CheckQuorum: true,
 			CheckLinearizability: true, CheckLiveness: true}
 	},
 	// Everything at once, no PreVote/CheckQuorum (classic Raft).

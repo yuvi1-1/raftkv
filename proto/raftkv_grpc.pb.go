@@ -131,6 +131,8 @@ const (
 	KV_Status_FullMethodName           = "/raftkv.KV/Status"
 	KV_ChangeMembership_FullMethodName = "/raftkv.KV/ChangeMembership"
 	KV_SetPartition_FullMethodName     = "/raftkv.KV/SetPartition"
+	KV_FetchShard_FullMethodName       = "/raftkv.KV/FetchShard"
+	KV_DeleteShard_FullMethodName      = "/raftkv.KV/DeleteShard"
 )
 
 // KVClient is the client API for KV service.
@@ -145,6 +147,9 @@ type KVClient interface {
 	// Fault injection for local chaos testing (disabled unless the server is
 	// started with --enable-fault-injection).
 	SetPartition(ctx context.Context, in *PartitionRequest, opts ...grpc.CallOption) (*Empty, error)
+	// Shard migration between Raft groups (sharded mode).
+	FetchShard(ctx context.Context, in *ShardRequest, opts ...grpc.CallOption) (*ShardResponse, error)
+	DeleteShard(ctx context.Context, in *ShardRequest, opts ...grpc.CallOption) (*ShardResponse, error)
 }
 
 type kVClient struct {
@@ -195,6 +200,26 @@ func (c *kVClient) SetPartition(ctx context.Context, in *PartitionRequest, opts 
 	return out, nil
 }
 
+func (c *kVClient) FetchShard(ctx context.Context, in *ShardRequest, opts ...grpc.CallOption) (*ShardResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ShardResponse)
+	err := c.cc.Invoke(ctx, KV_FetchShard_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *kVClient) DeleteShard(ctx context.Context, in *ShardRequest, opts ...grpc.CallOption) (*ShardResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ShardResponse)
+	err := c.cc.Invoke(ctx, KV_DeleteShard_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // KVServer is the server API for KV service.
 // All implementations must embed UnimplementedKVServer
 // for forward compatibility.
@@ -207,6 +232,9 @@ type KVServer interface {
 	// Fault injection for local chaos testing (disabled unless the server is
 	// started with --enable-fault-injection).
 	SetPartition(context.Context, *PartitionRequest) (*Empty, error)
+	// Shard migration between Raft groups (sharded mode).
+	FetchShard(context.Context, *ShardRequest) (*ShardResponse, error)
+	DeleteShard(context.Context, *ShardRequest) (*ShardResponse, error)
 	mustEmbedUnimplementedKVServer()
 }
 
@@ -228,6 +256,12 @@ func (UnimplementedKVServer) ChangeMembership(context.Context, *MembershipReques
 }
 func (UnimplementedKVServer) SetPartition(context.Context, *PartitionRequest) (*Empty, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method SetPartition not implemented")
+}
+func (UnimplementedKVServer) FetchShard(context.Context, *ShardRequest) (*ShardResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method FetchShard not implemented")
+}
+func (UnimplementedKVServer) DeleteShard(context.Context, *ShardRequest) (*ShardResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method DeleteShard not implemented")
 }
 func (UnimplementedKVServer) mustEmbedUnimplementedKVServer() {}
 func (UnimplementedKVServer) testEmbeddedByValue()            {}
@@ -322,6 +356,42 @@ func _KV_SetPartition_Handler(srv interface{}, ctx context.Context, dec func(int
 	return interceptor(ctx, in, info, handler)
 }
 
+func _KV_FetchShard_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ShardRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(KVServer).FetchShard(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: KV_FetchShard_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(KVServer).FetchShard(ctx, req.(*ShardRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _KV_DeleteShard_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ShardRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(KVServer).DeleteShard(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: KV_DeleteShard_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(KVServer).DeleteShard(ctx, req.(*ShardRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // KV_ServiceDesc is the grpc.ServiceDesc for KV service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -344,6 +414,14 @@ var KV_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SetPartition",
 			Handler:    _KV_SetPartition_Handler,
+		},
+		{
+			MethodName: "FetchShard",
+			Handler:    _KV_FetchShard_Handler,
+		},
+		{
+			MethodName: "DeleteShard",
+			Handler:    _KV_DeleteShard_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

@@ -2,7 +2,7 @@ GO      ?= go
 SEEDS   ?= 10000
 PKGS    := ./...
 
-.PHONY: all build test race lint sim replay determinism proto docker-up docker-down chaos-local chaos-docker bench clean
+.PHONY: all build test race lint sim replay determinism proto docker-up docker-down chaos-local chaos-sharded chaos-docker bench clean
 
 all: lint test build
 
@@ -44,6 +44,9 @@ docker-down:
 # Real-process cluster on localhost + kill -9 / SIGSTOP / partitions + Porcupine.
 chaos-local: build
 	./bin/chaos -nodes 5 -duration 60s -clients 8
+
+chaos-sharded: build
+	./bin/chaos -groups 3 -duration 60s -clients 8 -keys 16
 
 chaos-docker: build
 	./scripts/chaos-docker.sh 60

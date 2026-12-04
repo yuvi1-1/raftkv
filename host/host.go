@@ -54,6 +54,9 @@ type Config struct {
 	SnapshotEvery uint64
 	MaxSessions   int
 
+	// SM is the replicated state machine. Nil means a plain kv.Store.
+	SM StateMachine
+
 	Send  func(msgs []raft.Message)
 	Reply func(token any, r Reply)
 	Bugs  Bugs
@@ -63,6 +66,38 @@ type Config struct {
 	OnApply    func(e raft.Entry)
 	OnExecute  func(client, seq, index uint64)
 	OnSnapshot func(s *raft.Snapshot)
+}
+
+// StateMachine is what the log is applied to. Implementations must be
+// deterministic: every replica applying the same entries must reach the
+// same state.
+type StateMachine interface {
+	// Encode turns a client command into log entry data.
+	Encode(cmd kv.Command) []byte
+	// Apply executes an entry. clientOp reports whether it was a client
+	// command (whose proposer is waiting for res).
+	Apply(index uint64, data []byte) (res kv.Result, clientOp bool)
+	// Get serves a read after ReadIndex confirmed it.
+	Get(key string) kv.Result
+	Snapshot() []byte
+	Restore(data []byte) error
+	Applied() uint64
+	Len() int
+}
+
+// KVMachine adapts kv.Store to StateMachine.
+type KVMachine struct{ *kv.Store }
+
+func (m KVMachine) Encode(cmd kv.Command) []byte { return cmd.Encode() }
+
+func (m KVMachine) Apply(index uint64, data []byte) (kv.Result, bool) {
+	_, r, ok := m.Store.Apply(index, data)
+	return r, ok
+}
+
+func (m KVMachine) Get(key string) kv.Result {
+	v, ok := m.Store.Get(key)
+	return kv.Result{Value: v, Found: ok, OK: true}
 }
 
 type pendingWrite struct {
@@ -78,10 +113,10 @@ type pendingRead struct {
 
 // Host owns one node's Raft instance, WAL and state machine.
 type Host struct {
-	cfg   Config
-	R     *raft.Raft
-	W     *wal.WAL
-	Store *kv.Store
+	cfg Config
+	R   *raft.Raft
+	W   *wal.WAL
+	SM  StateMachine
 
 	waiting    map[uint64]pendingWrite // log index -> proposal
 	reads      map[uint64]pendingRead  // ReadIndex ctx -> read
@@ -101,10 +136,14 @@ func Open(cfg Config) (*Host, error) {
 	if err != nil {
 		return nil, fmt.Errorf("wal recovery: %w", err)
 	}
-	store := kv.New(cfg.MaxSessions)
-	store.OnExecute = cfg.OnExecute
+	sm := cfg.SM
+	if sm == nil {
+		store := kv.New(cfg.MaxSessions)
+		store.OnExecute = cfg.OnExecute
+		sm = KVMachine{store}
+	}
 	if st.Snapshot != nil {
-		if err := store.Restore(st.Snapshot.Data); err != nil {
+		if err := sm.Restore(st.Snapshot.Data); err != nil {
 			return nil, fmt.Errorf("snapshot restore: %w", err)
 		}
 	}
@@ -113,7 +152,7 @@ func Open(cfg Config) (*Host, error) {
 	rc.InitialConf = cfg.InitialConf
 	rc.HardState, rc.Snapshot, rc.Entries = st.HardState, st.Snapshot, st.Entries
 	h := &Host{
-		cfg: cfg, R: raft.New(rc), W: w, Store: store,
+		cfg: cfg, R: raft.New(rc), W: w, SM: sm,
 		waiting: map[uint64]pendingWrite{}, reads: map[uint64]pendingRead{},
 		TornRecords: st.TornRecords,
 	}
@@ -135,8 +174,7 @@ func (h *Host) Step(m raft.Message) { h.R.Step(m) }
 // Submit handles a client command. The answer arrives later via cfg.Reply.
 func (h *Host) Submit(cmd kv.Command, token any) {
 	if cmd.Op == kv.OpGet && h.cfg.Bugs.StaleReads {
-		v, ok := h.Store.Get(cmd.Key)
-		h.reply(token, Reply{Status: StatusOK, Result: kv.Result{Value: v, Found: ok, OK: true}})
+		h.reply(token, Reply{Status: StatusOK, Result: h.SM.Get(cmd.Key)})
 		return
 	}
 	if h.R.State() != raft.StateLeader {
@@ -152,12 +190,19 @@ func (h *Host) Submit(cmd kv.Command, token any) {
 		h.reads[h.nextCtx] = pendingRead{key: cmd.Key, token: token}
 		return
 	}
-	idx, term, err := h.R.Propose(cmd.Encode())
+	idx, term, err := h.R.Propose(h.SM.Encode(cmd))
 	if err != nil {
 		h.reply(token, Reply{Status: StatusRetry})
 		return
 	}
 	h.waiting[idx] = pendingWrite{term: term, token: token}
+}
+
+// ProposeInternal appends a non-client command (e.g. a shard
+// reconfiguration) if this node is leader.
+func (h *Host) ProposeInternal(data []byte) error {
+	_, _, err := h.R.Propose(data)
+	return err
 }
 
 // ChangeMembership proposes a single-server change. The change is complete
@@ -214,7 +259,7 @@ func (h *Host) Process() error {
 
 		// 2. Apply.
 		if s := rd.Snapshot; s != nil {
-			if err := h.Store.Restore(s.Data); err != nil {
+			if err := h.SM.Restore(s.Data); err != nil {
 				return err
 			}
 			h.Installed++
@@ -265,12 +310,12 @@ func (h *Host) apply(e raft.Entry) {
 	var res kv.Result
 	var ok bool
 	if e.Type == raft.EntryNormal {
-		_, res, ok = h.Store.Apply(e.Index, e.Data)
+		res, ok = h.SM.Apply(e.Index, e.Data)
 		if ok && res.Duplicate {
 			h.Duplicates++
 		}
 	} else {
-		h.Store.Apply(e.Index, nil)
+		h.SM.Apply(e.Index, nil)
 	}
 	if w, found := h.waiting[e.Index]; found {
 		delete(h.waiting, e.Index)
@@ -286,9 +331,8 @@ func (h *Host) apply(e raft.Entry) {
 func (h *Host) serveReads() {
 	keep := h.readyReads[:0]
 	for _, pr := range h.readyReads {
-		if pr.index <= h.Store.Applied() {
-			v, ok := h.Store.Get(pr.key)
-			h.reply(pr.token, Reply{Status: StatusOK, Result: kv.Result{Value: v, Found: ok, OK: true}})
+		if pr.index <= h.SM.Applied() {
+			h.reply(pr.token, Reply{Status: StatusOK, Result: h.SM.Get(pr.key)})
 		} else {
 			keep = append(keep, pr)
 		}
@@ -321,7 +365,7 @@ func (h *Host) maybeCompact() error {
 	if every == 0 || h.R.Applied()-h.R.SnapIndex() < every {
 		return nil
 	}
-	s, err := h.R.Compact(h.R.Applied(), h.Store.Snapshot())
+	s, err := h.R.Compact(h.R.Applied(), h.SM.Snapshot())
 	if err != nil {
 		return err
 	}

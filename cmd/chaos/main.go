@@ -44,6 +44,7 @@ var (
 	addrs     = flag.String("addrs", "", "external mode: 1=host:port,... of an existing cluster")
 	outDir    = flag.String("out", "results", "where to write history visualizations")
 	faultsOn  = flag.String("faults", "kill,pause,partition", "fault types (local mode)")
+	nGroups   = flag.Int("groups", 0, "sharded mode: number of Raft groups (adds a 3-node controller and 'reshard' faults)")
 	opTimeout = flag.Duration("op-timeout", 3*time.Second, "per-operation deadline before recording it as unknown")
 )
 
@@ -59,6 +60,10 @@ type proc struct {
 func main() {
 	flag.Parse()
 	logger := log.New(os.Stderr, "chaos ", log.Lmicroseconds)
+	if *nGroups > 0 {
+		runSharded(logger)
+		return
+	}
 
 	var peers map[uint64]string
 	var procs map[uint64]*proc
@@ -149,7 +154,15 @@ func main() {
 	}
 }
 
-func worker(idx int, c *client.Client, hist *lin.History, now func() int64, stop *atomic.Bool, ok, unknown, failed *atomic.Int64) {
+// store is implemented by client.Client and client.ShardClient.
+type store interface {
+	Put(ctx context.Context, key string, value []byte) error
+	Get(ctx context.Context, key string) ([]byte, bool, error)
+	Delete(ctx context.Context, key string) (bool, error)
+	CAS(ctx context.Context, key string, expected []byte, expectAbsent bool, value []byte) (bool, []byte, bool, error)
+}
+
+func worker(idx int, c store, hist *lin.History, now func() int64, stop *atomic.Bool, ok, unknown, failed *atomic.Int64) {
 	r := rand.New(rand.NewPCG(uint64(idx), uint64(time.Now().UnixNano())))
 	lastSeen := map[string]string{}
 	seq := 0

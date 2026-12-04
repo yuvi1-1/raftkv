@@ -1,37 +1,46 @@
 === RUN   TestBugSkipVoteSync
     bugs_test.go:35: caught in 5/3000 seeds; first: seed 1131: t=2433.513ms ELECTION SAFETY: n5 and n3 are both leader in term 12
---- PASS: TestBugSkipVoteSync (8.51s)
+--- PASS: TestBugSkipVoteSync (20.84s)
 === RUN   TestBugStaleReads
     bugs_test.go:42: caught in 200/200 seeds; first: seed 1: t=6999.826ms linearizability: Porcupine rejected the history of 976 ops
---- PASS: TestBugStaleReads (1.00s)
+--- PASS: TestBugStaleReads (1.28s)
+=== RUN   TestBugShardServeAfterHandoff
+    bugs_test.go:49: caught in 121/200 seeds; first: seed 2: t=9999.371ms linearizability: Porcupine rejected the history of 1135 ops
+--- PASS: TestBugShardServeAfterHandoff (2.32s)
+=== RUN   TestBugShardDropSessions
+    bugs_test.go:56: caught in 13/500 seeds; first: seed 4: t=6115.425ms EXACTLY-ONCE: command c1#151 executed at g2/index 230 and again at g3/index 35
+--- PASS: TestBugShardDropSessions (5.75s)
 === RUN   TestBugLazyFsync
-    bugs_test.go:49: caught in 20/500 seeds; first: seed 52: t=3357.189ms STATE MACHINE SAFETY: n3 applied index 125 term 3, but term 2 was committed there
---- PASS: TestBugLazyFsync (6.86s)
+    bugs_test.go:63: caught in 20/500 seeds; first: seed 52: t=3357.189ms STATE MACHINE SAFETY: n3 applied index 125 term 3, but term 2 was committed there
+--- PASS: TestBugLazyFsync (17.46s)
 === RUN   TestSweep
 === RUN   TestSweep/classic
-    sim_test.go:71: classic      seeds=10000 events=137241705 ops=5651223 elections=57054 crashes=28685 tornRecords=16553 dupRetries=270630 snapshotsInstalled=52546 compactions=300224 confChanges=0 maxLog=102 failures=0
+    sim_test.go:74: classic      seeds=10000 events=137241705 ops=5651223 elections=57054 crashes=28685 tornRecords=16553 dupRetries=270630 snapshotsInstalled=52546 compactions=300224 confChanges=0 shardConfigs=0 shardMoves=0 maxLog=102 failures=0
 === RUN   TestSweep/crash
-    sim_test.go:71: crash        seeds=10000 events=72693995 ops=4992720 elections=47070 crashes=28399 tornRecords=26144 dupRetries=200299 snapshotsInstalled=0 compactions=0 confChanges=0 maxLog=561 failures=0
+    sim_test.go:74: crash        seeds=10000 events=72693995 ops=4992720 elections=47070 crashes=28399 tornRecords=26144 dupRetries=200299 snapshotsInstalled=0 compactions=0 confChanges=0 shardConfigs=0 shardMoves=0 maxLog=561 failures=0
 === RUN   TestSweep/election
-    sim_test.go:71: election     seeds=10000 events=38357344 ops=0 elections=42028 crashes=22611 tornRecords=0 dupRetries=0 snapshotsInstalled=0 compactions=0 confChanges=0 maxLog=15 failures=0
+    sim_test.go:74: election     seeds=10000 events=38357344 ops=0 elections=42028 crashes=22611 tornRecords=0 dupRetries=0 snapshotsInstalled=0 compactions=0 confChanges=0 shardConfigs=0 shardMoves=0 maxLog=15 failures=0
 === RUN   TestSweep/fastcrash
-    sim_test.go:71: fastcrash    seeds=10000 events=75453513 ops=1642000 elections=101616 crashes=384036 tornRecords=973007 dupRetries=1068350 snapshotsInstalled=0 compactions=0 confChanges=0 maxLog=199 failures=0
+    sim_test.go:74: fastcrash    seeds=10000 events=75453513 ops=1642000 elections=101616 crashes=384036 tornRecords=973007 dupRetries=1068350 snapshotsInstalled=0 compactions=0 confChanges=0 shardConfigs=0 shardMoves=0 maxLog=199 failures=0
 === RUN   TestSweep/membership
-    sim_test.go:71: membership   seeds=10000 events=96363670 ops=5373322 elections=49366 crashes=28945 tornRecords=23143 dupRetries=159540 snapshotsInstalled=35297 compactions=248266 confChanges=20238 maxLog=85 failures=0
+    sim_test.go:74: membership   seeds=10000 events=96363670 ops=5373322 elections=49366 crashes=28945 tornRecords=23143 dupRetries=159540 snapshotsInstalled=35297 compactions=248266 confChanges=20238 shardConfigs=0 shardMoves=0 maxLog=85 failures=0
 === RUN   TestSweep/replication
-    sim_test.go:71: replication  seeds=10000 events=160529604 ops=7923269 elections=43031 crashes=0 tornRecords=0 dupRetries=290770 snapshotsInstalled=0 compactions=0 confChanges=0 maxLog=740 failures=0
+    sim_test.go:74: replication  seeds=10000 events=160529604 ops=7923269 elections=43031 crashes=0 tornRecords=0 dupRetries=290770 snapshotsInstalled=0 compactions=0 confChanges=0 shardConfigs=0 shardMoves=0 maxLog=740 failures=0
+=== RUN   TestSweep/sharded
+    sim_test.go:74: sharded      seeds=10000 events=261013790 ops=11358424 elections=74472 crashes=27387 tornRecords=22288 dupRetries=99321 snapshotsInstalled=50173 compactions=512399 confChanges=0 shardConfigs=46642 shardMoves=114605 maxLog=116 failures=0
 === RUN   TestSweep/snapshot
-    sim_test.go:71: snapshot     seeds=10000 events=87634400 ops=6622267 elections=47022 crashes=28713 tornRecords=20776 dupRetries=172969 snapshotsInstalled=61702 compactions=538522 confChanges=0 maxLog=67 failures=0
---- PASS: TestSweep (229.27s)
-    --- PASS: TestSweep/classic (44.87s)
-    --- PASS: TestSweep/crash (22.10s)
-    --- PASS: TestSweep/election (6.82s)
-    --- PASS: TestSweep/fastcrash (29.50s)
-    --- PASS: TestSweep/membership (30.65s)
-    --- PASS: TestSweep/replication (53.91s)
-    --- PASS: TestSweep/snapshot (41.43s)
+    sim_test.go:74: snapshot     seeds=10000 events=87634400 ops=6622267 elections=47022 crashes=28713 tornRecords=20776 dupRetries=172969 snapshotsInstalled=61702 compactions=538522 confChanges=0 shardConfigs=0 shardMoves=0 maxLog=67 failures=0
+--- PASS: TestSweep (525.48s)
+    --- PASS: TestSweep/classic (82.36s)
+    --- PASS: TestSweep/crash (45.70s)
+    --- PASS: TestSweep/election (11.18s)
+    --- PASS: TestSweep/fastcrash (47.46s)
+    --- PASS: TestSweep/membership (61.77s)
+    --- PASS: TestSweep/replication (84.15s)
+    --- PASS: TestSweep/sharded (123.60s)
+    --- PASS: TestSweep/snapshot (69.25s)
 === RUN   TestDeterminism
---- PASS: TestDeterminism (0.41s)
+--- PASS: TestDeterminism (0.95s)
 PASS
-ok  	github.com/yuvi1-1/raftkv/sim	246.752s
-go test ./sim -run 'TestSweep|TestBug|TestDeterminism' -count=1 -seeds=10000   937.46s user 148.62s system 437% cpu 4:08.22 total
+ok  	github.com/yuvi1-1/raftkv/sim	574.927s
+go test ./sim -run 'TestSweep|TestBug|TestDeterminism' -count=1 -seeds=10000   1911.24s user 265.09s system 376% cpu 9:37.73 total

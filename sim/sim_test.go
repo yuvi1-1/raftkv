@@ -56,6 +56,8 @@ func sweep(t *testing.T, name string, start int64, n int, mutate func(*Options))
 				agg.Crashes += r.Crashes
 				agg.ConfChanges += r.ConfChanges
 				agg.TornRecords += r.TornRecords
+				agg.ShardConfigs += r.ShardConfigs
+				agg.ShardMoves += r.ShardMoves
 				agg.MaxLogLen = max(agg.MaxLogLen, r.MaxLogLen)
 				if r.Failed() {
 					failed = append(failed, r)
@@ -69,9 +71,9 @@ func sweep(t *testing.T, name string, start int64, n int, mutate func(*Options))
 }
 
 func report(t *testing.T, name string, n int, failed []*Result, agg Result) {
-	t.Logf("%-12s seeds=%d events=%d ops=%d elections=%d crashes=%d tornRecords=%d dupRetries=%d snapshotsInstalled=%d compactions=%d confChanges=%d maxLog=%d failures=%d",
+	t.Logf("%-12s seeds=%d events=%d ops=%d elections=%d crashes=%d tornRecords=%d dupRetries=%d snapshotsInstalled=%d compactions=%d confChanges=%d shardConfigs=%d shardMoves=%d maxLog=%d failures=%d",
 		name, n, agg.Events, agg.Ops, agg.Elections, agg.Crashes, agg.TornRecords, agg.Duplicates,
-		agg.Snapshots, agg.Compactions, agg.ConfChanges, agg.MaxLogLen, len(failed))
+		agg.Snapshots, agg.Compactions, agg.ConfChanges, agg.ShardConfigs, agg.ShardMoves, agg.MaxLogLen, len(failed))
 }
 
 // TestSweep runs every scenario over -seeds seeds and fails on any

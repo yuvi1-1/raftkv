@@ -5,3 +5,4 @@
 coverage.*
 /results/*.html
 .DS_Store
+/.image

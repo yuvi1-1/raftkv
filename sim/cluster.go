@@ -9,6 +9,7 @@ import (
 	"github.com/yuvi1-1/raftkv/host"
 	"github.com/yuvi1-1/raftkv/lin"
 	"github.com/yuvi1-1/raftkv/raft"
+	"github.com/yuvi1-1/raftkv/shardkv"
 )
 
 const tickInterval = 10 * Millisecond
@@ -20,7 +21,7 @@ type Result struct {
 	TraceHash  uint64
 	Violations []string
 
-	Elections      int // distinct terms that had a leader
+	Elections      int // distinct (group, term) pairs that had a leader
 	Ops            int // completed client ops
 	PendingOps     int // ops unfinished at the end
 	Duplicates     int // retried commands answered from the session cache
@@ -30,6 +31,8 @@ type Result struct {
 	ConfChanges    int
 	MaxLogLen      uint64
 	TornRecords    int
+	ShardConfigs   int // sharded: configurations created by the controller
+	ShardMoves     int // sharded: shard hand-offs between groups
 	Linearizable   porcupine.CheckResult
 	History        *lin.History
 	FinalCommitted uint64
@@ -38,19 +41,46 @@ type Result struct {
 // Failed reports whether any invariant was violated.
 func (r *Result) Failed() bool { return len(r.Violations) > 0 }
 
+// world is everything shared by the Raft groups of one run: the kernel,
+// clients, the history, and (sharded) the configuration controller.
+type world struct {
+	k       *kernel
+	opts    Options
+	res     *Result
+	hist    *lin.History
+	groups  []*cluster // groups[gid-1]
+	cls     []*client
+	exec    map[[2]uint64][2]uint64 // (client, seq) -> (gid, index) where it executed
+	sharded bool
+	// ctrl[n] is configuration n. The controller is modelled as a
+	// linearizable oracle reached over the network; the real deployment
+	// uses an ordinary raftkv group with compare-and-swap.
+	ctrl []shardkv.Config
+
+	stopClientsAt Time
+	settleAt      Time
+	violations    []string
+}
+
+// cluster is one Raft group.
 type cluster struct {
+	w     *world
+	gid   uint64
 	k     *kernel
 	opts  Options
+	res   *Result
 	net   *network
 	nodes map[uint64]*node
 	ids   []uint64 // all node IDs, sorted
 	chk   *checker
-	cls   []*client
-	res   *Result
-	hist  *lin.History
+}
 
-	stopClientsAt Time
-	settleAt      Time
+func (w *world) violate(format string, args ...interface{}) {
+	msg := fmt.Sprintf("t=%.3fms ", float64(w.k.now)/float64(Millisecond)) + fmt.Sprintf(format, args...)
+	w.k.tracef("VIOLATION: %s", msg)
+	if len(w.violations) < 20 {
+		w.violations = append(w.violations, msg)
+	}
 }
 
 // Run executes one simulation.
@@ -65,57 +95,90 @@ func Run(opts Options) (res *Result) {
 		opts.Keys = 4
 	}
 	k := newKernel(opts.Seed, opts.Trace)
-	c := &cluster{k: k, opts: opts, nodes: map[uint64]*node{}, res: res, hist: &lin.History{}}
-	c.net = newNetwork(c)
-	c.chk = newChecker(c)
-	res.History = c.hist
-	c.settleAt = opts.Duration
-	c.stopClientsAt = opts.Duration + opts.Settle/2
+	w := &world{k: k, opts: opts, res: res, hist: &lin.History{}, exec: map[[2]uint64][2]uint64{},
+		sharded: opts.Groups > 1, settleAt: opts.Duration, stopClientsAt: opts.Duration + opts.Settle/2}
+	res.History = w.hist
+	ngroups := max(1, opts.Groups)
 
 	initial := raft.ConfState{}
 	for i := 1; i <= opts.Nodes; i++ {
 		initial.Voters = append(initial.Voters, uint64(i))
 	}
-	for i := 1; i <= opts.Nodes+opts.Spares; i++ {
-		id := uint64(i)
-		n := &node{id: id, c: c, disk: newDisk(k, opts.TornWrites)}
-		if i <= opts.Nodes {
-			n.initialConf = initial.Clone()
+	for g := 1; g <= ngroups; g++ {
+		c := &cluster{w: w, gid: uint64(g), k: k, opts: opts, res: res, nodes: map[uint64]*node{}}
+		c.net = newNetwork(c)
+		c.chk = newChecker(c)
+		for i := 1; i <= opts.Nodes+opts.Spares; i++ {
+			id := uint64(i)
+			n := &node{id: id, c: c, disk: newDisk(k, opts.TornWrites)}
+			if i <= opts.Nodes {
+				n.initialConf = initial.Clone()
+			}
+			c.nodes[id] = n
+			c.ids = append(c.ids, id)
 		}
-		c.nodes[id] = n
-		c.ids = append(c.ids, id)
+		w.groups = append(w.groups, c)
 	}
-	for _, id := range initial.Voters {
-		c.nodes[id].start()
+	if w.sharded {
+		w.ctrl = []shardkv.Config{{Groups: map[uint64][]uint64{}}}
+		groups := map[uint64][]uint64{}
+		for g := 1; g <= max(1, opts.InitialGroups); g++ {
+			groups[uint64(g)] = initial.Voters
+		}
+		w.newConfig(groups)
+	}
+	for _, c := range w.groups {
+		for _, id := range initial.Voters {
+			c.nodes[id].start()
+		}
 	}
 	for i := 0; i < opts.Clients; i++ {
-		cl := &client{c: c, id: uint64(i + 1), idx: i}
-		c.cls = append(c.cls, cl)
+		cl := &client{w: w, id: uint64(i + 1), idx: i}
+		w.cls = append(w.cls, cl)
 		k.after(k.between(0, 50*Millisecond), cl.next)
 	}
-	k.after(k.between(100*Millisecond, 400*Millisecond), c.nemesis)
-	k.at(c.settleAt, c.settle)
+	k.after(k.between(100*Millisecond, 400*Millisecond), w.nemesis)
+	k.at(w.settleAt, w.settle)
 
 	end := opts.Duration + opts.Settle
 	for k.step(end) {
 		if k.events%4096 == 0 {
-			c.chk.checkLogMatching()
+			for _, c := range w.groups {
+				c.chk.checkLogMatching()
+			}
 		}
 	}
-	c.chk.checkLogMatching()
-	c.finish()
+	for _, c := range w.groups {
+		c.chk.checkLogMatching()
+	}
+	w.finish()
 	res.Events = k.events
 	res.TraceHash = k.hash
 	return res
 }
 
-// ------------------------------------------------------------------ nemesis
-
-func (c *cluster) nemesis() {
-	if c.k.now >= c.settleAt {
+func (w *world) onExecute(gid, client, seq, index uint64) {
+	key := [2]uint64{client, seq}
+	at := [2]uint64{gid, index}
+	if prev, ok := w.exec[key]; ok && prev != at {
+		w.violate("EXACTLY-ONCE: command c%d#%d executed at g%d/index %d and again at g%d/index %d",
+			client, seq, prev[0], prev[1], gid, index)
 		return
 	}
-	o := c.opts
+	w.exec[key] = at
+}
+
+// ------------------------------------------------------------------ nemesis
+
+func (w *world) nemesis() {
+	if w.k.now >= w.settleAt {
+		return
+	}
+	c := w.groups[0]
+	if w.sharded {
+		c = w.groups[w.k.rng.IntN(len(w.groups))]
+	}
+	o := w.opts
 	type action struct {
 		w  int
 		fn func()
@@ -133,18 +196,21 @@ func (c *cluster) nemesis() {
 	if o.Drops {
 		acts = append(acts, action{2, func() {
 			c.net.dropRate = []float64{0, 0, 0.05, 0.2, 0.4}[c.k.rng.IntN(5)]
-			c.k.tracef("nemesis: drop rate %.2f", c.net.dropRate)
+			c.k.tracef("nemesis: g%d drop rate %.2f", c.gid, c.net.dropRate)
 		}})
 	}
 	if o.Membership {
 		acts = append(acts, action{3, c.changeMembership})
+	}
+	if w.sharded {
+		acts = append(acts, action{4, w.reshard})
 	}
 	total := 0
 	for _, a := range acts {
 		total += a.w
 	}
 	if total > 0 {
-		x := c.k.rng.IntN(total)
+		x := w.k.rng.IntN(total)
 		for _, a := range acts {
 			if x < a.w {
 				a.fn()
@@ -153,13 +219,12 @@ func (c *cluster) nemesis() {
 			x -= a.w
 		}
 	}
-	if c.opts.FastCrashes {
-		c.k.after(c.k.between(2*Millisecond, 40*Millisecond), c.nemesis)
+	if o.FastCrashes {
+		w.k.after(w.k.between(2*Millisecond, 40*Millisecond), w.nemesis)
 		return
 	}
-	c.k.after(c.k.between(50*Millisecond, 600*Millisecond), c.nemesis)
+	w.k.after(w.k.between(50*Millisecond, 600*Millisecond), w.nemesis)
 }
-
 func (c *cluster) upIDs() []uint64 {
 	var out []uint64
 	for _, id := range c.ids {
@@ -283,46 +348,58 @@ func (c *cluster) leader() *node {
 }
 
 // settle ends fault injection: heal the network, resume and restart nodes.
-func (c *cluster) settle() {
-	c.k.tracef("settle: healing everything")
-	c.net.setGroups(nil)
-	c.net.dropRate = 0
-	for _, id := range c.ids {
-		n := c.nodes[id]
-		n.pausedUntil = 0
-		if !n.up && n.everStarted {
-			n.start()
+func (w *world) settle() {
+	w.k.tracef("settle: healing everything")
+	for _, c := range w.groups {
+		c.net.setGroups(nil)
+		c.net.dropRate = 0
+		for _, id := range c.ids {
+			n := c.nodes[id]
+			n.pausedUntil = 0
+			if !n.up && n.everStarted {
+				n.start()
+			}
 		}
 	}
 }
 
 // finish runs end-of-run checks.
-func (c *cluster) finish() {
-	o := c.opts
-	for _, id := range c.ids {
-		c.nodes[id].collectStats()
+func (w *world) finish() {
+	o := w.opts
+	for _, c := range w.groups {
+		for _, id := range c.ids {
+			c.nodes[id].collectStats()
+		}
 	}
-	for _, cl := range c.cls {
+	for _, cl := range w.cls {
 		if cl.cur != nil {
-			c.res.PendingOps++
+			w.res.PendingOps++
 			cl.abandon()
 		}
 	}
 	if o.CheckLiveness {
-		if c.res.PendingOps > 0 {
-			c.chk.violate("liveness: %d client ops still pending after %v of quiet", c.res.PendingOps, time.Duration(o.Settle)*time.Microsecond)
+		if w.res.PendingOps > 0 {
+			w.violate("liveness: %d client ops still pending after %v of quiet", w.res.PendingOps, time.Duration(o.Settle)*time.Microsecond)
 		}
-		c.chk.checkConvergence()
-	}
-	if o.CheckLinearizability && c.hist.Len() > 0 {
-		c.res.Linearizable = c.hist.Check(30*time.Second, nil)
-		if c.res.Linearizable == porcupine.Illegal {
-			c.chk.violate("linearizability: Porcupine rejected the history of %d ops", c.hist.Len())
+		for _, c := range w.groups {
+			c.chk.checkConvergence()
+		}
+		if w.sharded {
+			w.checkShardsSettled()
 		}
 	}
-	c.res.Elections = len(c.chk.leaders)
-	c.res.FinalCommitted = uint64(len(c.chk.committed))
-	c.res.Violations = append(c.res.Violations, c.chk.violations...)
+	if o.CheckLinearizability && w.hist.Len() > 0 {
+		w.res.Linearizable = w.hist.Check(30*time.Second, nil)
+		if w.res.Linearizable == porcupine.Illegal {
+			w.violate("linearizability: Porcupine rejected the history of %d ops", w.hist.Len())
+		}
+	}
+	for _, c := range w.groups {
+		w.res.Elections += len(c.chk.leaders)
+		w.res.FinalCommitted += uint64(len(c.chk.committed))
+		w.res.Violations = append(w.res.Violations, c.chk.violations...)
+	}
+	w.res.Violations = append(w.res.Violations, w.violations...)
 }
 
 // -------------------------------------------------------------------- node
@@ -346,13 +423,28 @@ type node struct {
 	wasLeader   bool
 	leaderTerm  uint64
 	lastApplied uint64
+
+	// sharded mode
+	sm    *shardkv.Machine
+	drv   *shardkv.Driver
+	ticks int
 }
 
 func (n *node) start() {
 	c := n.c
 	n.gen++
 	gen := n.gen
+	var sm host.StateMachine
+	n.sm, n.drv = nil, nil
+	if c.w.sharded {
+		n.sm = shardkv.New(c.gid)
+		n.sm.Bugs = c.opts.ShardBugs
+		n.sm.OnExecute = func(client, seq, index uint64) { c.w.onExecute(c.gid, client, seq, index) }
+		n.drv = shardkv.NewDriver(n.sm, &simEnv{n: n, gen: gen})
+		sm = n.sm
+	}
 	h, err := host.Open(host.Config{
+		SM: sm,
 		ID: n.id, FS: n.disk, InitialConf: n.initialConf,
 		Raft: raft.Config{
 			ElectionTick: 10, HeartbeatTick: 2,
@@ -373,7 +465,7 @@ func (n *node) start() {
 		},
 		OnReady:   func(rd raft.Ready) { c.chk.onReady(n, rd) },
 		OnApply:   func(e raft.Entry) { n.onApply(e) },
-		OnExecute: func(client, seq, index uint64) { c.chk.onExecute(n, client, seq, index) },
+		OnExecute: func(client, seq, index uint64) { c.w.onExecute(c.gid, client, seq, index) },
 		OnSnapshot: func(s *raft.Snapshot) {
 			n.lastApplied = s.Index
 			c.k.tracef("n%d: installed snapshot (%d,%d)", n.id, s.Index, s.Term)
@@ -433,6 +525,10 @@ func (n *node) whenRunnable(gen int, fn func()) {
 func (n *node) tick(gen int) {
 	n.whenRunnable(gen, func() {
 		n.h.Tick()
+		n.ticks++
+		if n.drv != nil && n.ticks%5 == 0 {
+			n.drv.Poll()
+		}
 		n.process()
 		n.c.k.after(Time(float64(tickInterval)*n.drift), func() { n.tick(gen) })
 	})

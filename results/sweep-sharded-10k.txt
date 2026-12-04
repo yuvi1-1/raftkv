@@ -1,0 +1,7 @@
+=== RUN   TestSweep
+=== RUN   TestSweep/sharded
+    sim_test.go:74: sharded      seeds=10000 events=261013790 ops=11358424 elections=74472 crashes=27387 tornRecords=22288 dupRetries=99321 snapshotsInstalled=50173 compactions=512399 confChanges=0 shardConfigs=46642 shardMoves=114605 maxLog=116 failures=0
+--- PASS: TestSweep (54.91s)
+    --- PASS: TestSweep/sharded (54.91s)
+PASS
+ok  	github.com/yuvi1-1/raftkv/sim	55.147s

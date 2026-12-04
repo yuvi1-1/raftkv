@@ -55,6 +55,9 @@ type Result struct {
 	// Duplicate is set when the command was a retry answered from the
 	// session cache rather than re-executed.
 	Duplicate bool
+	// WrongGroup: (sharded mode) this group does not serve the key's shard
+	// in its current configuration; the client must refresh its config.
+	WrongGroup bool
 }
 
 // Encode serializes the command.
@@ -145,7 +148,7 @@ func (s *Store) Apply(index uint64, data []byte) (Command, Result, bool) {
 		}
 		return c, r, true
 	}
-	r := s.execute(c)
+	r := Exec(s.data, c)
 	if s.OnExecute != nil {
 		s.OnExecute(c.ClientID, c.Seq, index)
 	}
@@ -158,23 +161,25 @@ func (s *Store) Apply(index uint64, data []byte) (Command, Result, bool) {
 	return c, r, true
 }
 
-func (s *Store) execute(c Command) Result {
+// Exec applies a client operation to a map. Shared with the sharded state
+// machine so both have identical operation semantics.
+func Exec(data map[string][]byte, c Command) Result {
 	switch c.Op {
 	case OpPut:
-		s.data[c.Key] = c.Value
+		data[c.Key] = c.Value
 		return Result{OK: true}
 	case OpGet:
-		v, ok := s.data[c.Key]
+		v, ok := data[c.Key]
 		return Result{Value: v, Found: ok, OK: true}
 	case OpDelete:
-		_, ok := s.data[c.Key]
-		delete(s.data, c.Key)
+		_, ok := data[c.Key]
+		delete(data, c.Key)
 		return Result{Found: ok, OK: true}
 	case OpCAS:
-		cur, ok := s.data[c.Key]
+		cur, ok := data[c.Key]
 		match := (c.ExpectAbsent && !ok) || (!c.ExpectAbsent && ok && bytes.Equal(cur, c.Expected))
 		if match {
-			s.data[c.Key] = c.Value
+			data[c.Key] = c.Value
 		}
 		return Result{Value: cur, Found: ok, OK: match}
 	}

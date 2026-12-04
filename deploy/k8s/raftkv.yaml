@@ -1,0 +1,80 @@
+# 5-node raftkv cluster on Kubernetes (tested on kind; works on EKS/GKE with
+# a pullable image). Pod raftkv-N is Raft node N+1; peers find each other
+# through the headless service's stable DNS names.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: raftkv
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: raftkv
+  namespace: raftkv
+spec:
+  clusterIP: None            # headless: raftkv-0.raftkv, raftkv-1.raftkv, ...
+  publishNotReadyAddresses: true
+  selector: { app: raftkv }
+  ports: [{ name: grpc, port: 7000 }]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: raftkv-client
+  namespace: raftkv
+spec:
+  selector: { app: raftkv }
+  ports: [{ name: grpc, port: 7000 }]
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: raftkv
+  namespace: raftkv
+spec:
+  minAvailable: 3            # never voluntarily evict below a quorum
+  selector:
+    matchLabels: { app: raftkv }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: raftkv
+  namespace: raftkv
+spec:
+  serviceName: raftkv
+  replicas: 5
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels: { app: raftkv }
+  template:
+    metadata:
+      labels: { app: raftkv }
+    spec:
+      terminationGracePeriodSeconds: 5
+      containers:
+        - name: raftkv
+          image: raftkv:latest
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "-c"]
+          args:
+            - >-
+              exec raftkv --id $(( ${HOSTNAME##*-} + 1 )) --listen 0.0.0.0:7000 --data /data
+              --peers 1=raftkv-0.raftkv:7000,2=raftkv-1.raftkv:7000,3=raftkv-2.raftkv:7000,4=raftkv-3.raftkv:7000,5=raftkv-4.raftkv:7000
+          ports: [{ name: grpc, containerPort: 7000 }]
+          readinessProbe:
+            tcpSocket: { port: 7000 }
+            periodSeconds: 2
+          resources:
+            requests: { cpu: 100m, memory: 64Mi }
+            limits: { memory: 512Mi }
+          volumeMounts: [{ name: data, mountPath: /data }]
+      securityContext:
+        fsGroup: 10001
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests: { storage: 1Gi }

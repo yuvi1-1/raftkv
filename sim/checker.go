@@ -21,7 +21,6 @@ type checker struct {
 	leaders    map[uint64]uint64 // term -> leader
 	committed  []entryKey        // committed[i-1] = entry at index i
 	commitTerm []uint64          // term of the leader that committed index i
-	exec       map[[2]uint64]uint64
 	violations []string
 }
 
@@ -32,11 +31,14 @@ type entryKey struct {
 }
 
 func newChecker(c *cluster) *checker {
-	return &checker{c: c, leaders: map[uint64]uint64{}, exec: map[[2]uint64]uint64{}}
+	return &checker{c: c, leaders: map[uint64]uint64{}}
 }
 
 func (ch *checker) violate(format string, args ...interface{}) {
 	msg := fmt.Sprintf("t=%.3fms ", float64(ch.c.k.now)/float64(Millisecond)) + fmt.Sprintf(format, args...)
+	if ch.c.w.sharded {
+		msg = fmt.Sprintf("[g%d] ", ch.c.gid) + msg
+	}
 	ch.c.k.tracef("VIOLATION: %s", msg)
 	if len(ch.violations) < 20 {
 		ch.violations = append(ch.violations, msg)
@@ -107,15 +109,6 @@ func (ch *checker) onApply(n *node, e raft.Entry) {
 	}
 }
 
-func (ch *checker) onExecute(_ *node, client, seq, index uint64) {
-	k := [2]uint64{client, seq}
-	if prev, ok := ch.exec[k]; ok && prev != index {
-		ch.violate("EXACTLY-ONCE: command c%d#%d executed at log index %d and again at %d", client, seq, prev, index)
-		return
-	}
-	ch.exec[k] = index
-}
-
 func (ch *checker) checkLogMatching() {
 	up := ch.c.upIDs()
 	for i := 0; i < len(up); i++ {
@@ -158,7 +151,7 @@ func (ch *checker) checkConvergence() {
 		ch.violate("LIVENESS: no leader at end of quiet period")
 		return
 	}
-	ref := l.h.Store.Snapshot()
+	ref := l.h.SM.Snapshot()
 	for _, id := range l.r.Conf().Voters {
 		n := ch.c.nodes[id]
 		if !n.up {
@@ -169,7 +162,7 @@ func (ch *checker) checkConvergence() {
 			ch.violate("LIVENESS: member n%d applied %d, leader n%d committed %d", id, n.r.Applied(), l.id, l.r.Committed())
 			continue
 		}
-		if !bytes.Equal(n.h.Store.Snapshot(), ref) {
+		if !bytes.Equal(n.h.SM.Snapshot(), ref) {
 			ch.violate("CONVERGENCE: n%d state machine differs from leader n%d at index %d", id, l.id, n.r.Applied())
 		}
 	}

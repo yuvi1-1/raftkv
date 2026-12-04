@@ -24,6 +24,9 @@ service KV {
   // Fault injection for local chaos testing (disabled unless the server is
   // started with --enable-fault-injection).
   rpc SetPartition(PartitionRequest) returns (Empty);
+  // Shard migration between Raft groups (sharded mode).
+  rpc FetchShard(ShardRequest) returns (ShardResponse);
+  rpc DeleteShard(ShardRequest) returns (ShardResponse);
 }
 
 enum Op {
@@ -50,6 +53,8 @@ enum Status {
   NOT_LEADER = 2;
   RETRY = 3;
   ERROR = 4;
+  // Sharded mode: this group does not serve the key's shard right now.
+  WRONG_GROUP = 5;
 }
 
 message Response {
@@ -72,6 +77,21 @@ message StatusResponse {
   uint64 snap_index = 8;
   repeated uint64 voters = 9;
   uint64 keys = 10;
+  // Sharded mode.
+  uint64 group = 11;
+  uint64 config_num = 12;
+  repeated uint32 serving = 13;
+  repeated uint32 pulling = 14;
+}
+
+message ShardRequest {
+  uint64 config_num = 1;
+  uint32 shard = 2;
+}
+
+message ShardResponse {
+  bool ok = 1;
+  bytes data = 2;
 }
 
 message MembershipRequest {

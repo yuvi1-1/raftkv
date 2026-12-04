@@ -23,6 +23,10 @@ import (
 // before any server answered. A write may or may not have been applied.
 var ErrUnknown = errors.New("raftkv: outcome unknown (deadline exceeded)")
 
+// ErrWrongGroup is returned by DoRaw when the group does not serve the
+// key's shard; a ShardClient refreshes its configuration and retries.
+var ErrWrongGroup = errors.New("raftkv: wrong group for shard")
+
 // Client talks to a cluster.
 type Client struct {
 	mu      sync.Mutex
@@ -69,6 +73,19 @@ func (c *Client) Do(ctx context.Context, req *pb.Request) (*pb.Response, error) 
 	defer c.mu.Unlock()
 	c.seq++
 	req.ClientId, req.Seq = c.id, c.seq
+	return c.do(ctx, req)
+}
+
+// DoRaw sends req with the ClientId and Seq already set by the caller (a
+// ShardClient keeps one session across groups). It returns ErrWrongGroup
+// instead of retrying when the group does not own the key's shard.
+func (c *Client) DoRaw(ctx context.Context, req *pb.Request) (*pb.Response, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.do(ctx, req)
+}
+
+func (c *Client) do(ctx context.Context, req *pb.Request) (*pb.Response, error) {
 	target := c.leader
 	for attempt := 0; ; attempt++ {
 		if target == 0 || c.kv[target] == nil {
@@ -84,6 +101,9 @@ func (c *Client) Do(ctx context.Context, req *pb.Request) (*pb.Response, error) 
 				return resp, nil
 			case pb.Status_ERROR:
 				return nil, errors.New(resp.Error)
+			case pb.Status_WRONG_GROUP:
+				c.leader = target
+				return nil, ErrWrongGroup
 			case pb.Status_NOT_LEADER:
 				if resp.LeaderId != 0 && resp.LeaderId != target {
 					target = resp.LeaderId

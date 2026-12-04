@@ -87,13 +87,12 @@ make replay SEED=1131 SCENARIO=fastcrash BUG=skipvotesync
 ```
 
 ```
-  2085.571ms  n2 <- Vote 5->2 t=12 last=(53,8)
-  2087.960ms  n4 <- Vote 5->4 t=12 last=(53,8)
-  2089.629ms  n5: became LEADER for term 12               <- votes from n2, n4
-  2131.235ms  n2: CRASH                                    <- n2's vote never reached disk
-  2365.402ms  n2: start (term=11 commit=52 last=52 ...)    <- n2 forgot term 12 and its vote
-  2432.726ms  n2 <- Vote 3->2 t=12 last=(57,11)
-  2433.276ms  n3 <- VoteResp 2->3 t=12 reject=false        <- n2 votes a second time in term 12
+  2089.629ms  n5: became LEADER for term 12 (last=54 commit=52)   <- votes from n2, n4
+  2131.235ms  n2: CRASH                                           <- n2's vote never reached disk
+  2138.863ms  n2: start (term=10 commit=52 last=52 ...)           <- n2 forgot term 12 and its vote
+  2338.695ms  n2: CRASH
+  2365.402ms  n2: start (term=11 commit=52 last=52 ...)
+  2433.276ms  n3 <- VoteResp 2->3 t=12 reject=false               <- n2 votes a second time in term 12
   2433.513ms  VIOLATION: ELECTION SAFETY: n5 and n3 are both leader in term 12
 ```
 
@@ -113,6 +112,21 @@ that window loses an entry a quorum had acknowledged. Found in **20 of 500**
 `STATE MACHINE SAFETY: n3 applied index 125 term 3, but term 2 was committed there`.
 
 ---
+
+### 6. Sharding: the old owner keeps serving a handed-off shard
+
+`shardkv.Bugs.ServeAfterHandoff`: when a configuration moves a shard away,
+the old group freezes a copy for the new owner but keeps accepting writes.
+Two groups then both serve the key. Porcupine rejects the history in **121 of
+200** `sharded` seeds; first seed **`2`**.
+
+### 7. Sharding: client sessions do not move with the shard
+
+`shardkv.Bugs.DropSessions`: the new owner installs the shard's data but not
+its session table. A write that executed at the old owner, whose reply was
+lost, is retried at the new owner and executes again. Caught in **13 of 500**
+`sharded` seeds; first seed **`4`**:
+`EXACTLY-ONCE: command c1#151 executed at g2/index 230 and again at g3/index 35`.
 
 ## Optimizations verified by the simulator
 

@@ -1,0 +1,22 @@
+# Runs the linearizability workload inside the cluster for 60s; pair with
+# scripts/chaos-k8s.sh, which force-kills random pods meanwhile.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: raftkv-chaos
+  namespace: raftkv
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: chaos
+          image: raftkv:latest
+          imagePullPolicy: IfNotPresent
+          command: ["chaos"]
+          args:
+            - -addrs=1=raftkv-0.raftkv:7000,2=raftkv-1.raftkv:7000,3=raftkv-2.raftkv:7000,4=raftkv-3.raftkv:7000,5=raftkv-4.raftkv:7000
+            - -duration=60s
+            - -clients=8
+            - -out=/tmp

@@ -11,13 +11,16 @@ import (
 	"log"
 	"math/rand/v2"
 	"net"
+	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/yuvi1-1/raftkv/client"
 	"github.com/yuvi1-1/raftkv/host"
 	"github.com/yuvi1-1/raftkv/kv"
 	pb "github.com/yuvi1-1/raftkv/proto"
 	"github.com/yuvi1-1/raftkv/raft"
+	"github.com/yuvi1-1/raftkv/shardkv"
 	"github.com/yuvi1-1/raftkv/transport"
 	"github.com/yuvi1-1/raftkv/wal"
 	"google.golang.org/grpc"
@@ -45,6 +48,13 @@ type Config struct {
 	MaxInflight    int
 	FaultInjection bool
 	Logger         *log.Logger
+
+	// Sharded mode (Group > 0): this node belongs to Raft group Group,
+	// configurations come from the Controller cluster, and Directory gives
+	// every group's node addresses (gid -> node ID -> address).
+	Group      uint64
+	Controller map[uint64]string
+	Directory  map[uint64]map[uint64]string
 }
 
 func (c *Config) defaults() {
@@ -96,6 +106,13 @@ type Server struct {
 	stop   chan struct{}
 	done   chan struct{}
 	status atomic.Pointer[pb.StatusResponse]
+
+	// sharded mode
+	callc chan func() // work that must run on the loop goroutine
+	sm    *shardkv.Machine
+	drv   *shardkv.Driver
+	ctrl  *client.Controller
+	conns sync.Map // addr -> pb.KVClient
 }
 
 // Start opens storage, starts the gRPC server and the Raft loop.
@@ -112,6 +129,16 @@ func Start(cfg Config) (*Server, error) {
 		adminc: make(chan adminReq),
 		stop:   make(chan struct{}),
 		done:   make(chan struct{}),
+		callc:  make(chan func(), 1024),
+	}
+	var sm host.StateMachine
+	if cfg.Group > 0 {
+		s.sm = shardkv.New(cfg.Group)
+		s.drv = shardkv.NewDriver(s.sm, &realEnv{s: s})
+		if s.ctrl, err = client.NewController(cfg.Controller); err != nil {
+			return nil, err
+		}
+		sm = s.sm
 	}
 	s.tr = transport.New(cfg.ID, cfg.Peers, func(m raft.Message) {
 		select {
@@ -121,7 +148,7 @@ func Start(cfg Config) (*Server, error) {
 	})
 	initial := raft.ConfState{Voters: cfg.InitialMembers}
 	s.h, err = host.Open(host.Config{
-		ID: cfg.ID, FS: fs, InitialConf: initial,
+		ID: cfg.ID, FS: fs, InitialConf: initial, SM: sm,
 		Raft: raft.Config{
 			ElectionTick: cfg.ElectionTicks, HeartbeatTick: cfg.HeartbeatTicks,
 			MaxMsgEntries: cfg.MaxBatch, MaxInflight: cfg.MaxInflight,
@@ -172,6 +199,7 @@ func (s *Server) loop() {
 	defer ticker.Stop()
 	h := s.h
 	lastLeader := uint64(0)
+	ticks := 0
 	for {
 		select {
 		case <-s.stop:
@@ -179,6 +207,11 @@ func (s *Server) loop() {
 			return
 		case <-ticker.C:
 			h.Tick()
+			if ticks++; s.drv != nil && ticks%5 == 0 {
+				s.drv.Poll()
+			}
+		case f := <-s.callc:
+			f()
 		case m := <-s.recvc:
 			h.Step(m)
 		case r := <-s.reqc:
@@ -213,11 +246,23 @@ func (s *Server) loop() {
 
 func (s *Server) publishStatus() {
 	r := s.h.R
-	s.status.Store(&pb.StatusResponse{
+	st := &pb.StatusResponse{
 		Id: s.cfg.ID, Term: r.Term(), Leader: r.Lead(), State: r.State().String(),
 		Commit: r.Committed(), Applied: r.Applied(), LastIndex: r.LastIndex(),
-		SnapIndex: r.SnapIndex(), Voters: r.Conf().Voters, Keys: uint64(s.h.Store.Len()),
-	})
+		SnapIndex: r.SnapIndex(), Voters: r.Conf().Voters, Keys: uint64(s.h.SM.Len()),
+	}
+	if s.sm != nil {
+		st.Group, st.ConfigNum = s.cfg.Group, s.sm.Config().Num
+		for sh := 0; sh < shardkv.NShards; sh++ {
+			switch s.sm.ShardStatus(sh) {
+			case shardkv.Serving:
+				st.Serving = append(st.Serving, uint32(sh))
+			case shardkv.Pulling:
+				st.Pulling = append(st.Pulling, uint32(sh))
+			}
+		}
+	}
+	s.status.Store(st)
 }
 
 // ---------------------------------------------------------------- KV API
@@ -256,6 +301,9 @@ func (s *Server) Do(ctx context.Context, req *pb.Request) (*pb.Response, error) 
 	case rp := <-r.done:
 		switch rp.Status {
 		case host.StatusOK:
+			if rp.Result.WrongGroup {
+				return &pb.Response{Status: pb.Status_WRONG_GROUP}, nil
+			}
 			return &pb.Response{Status: pb.Status_OK, Value: rp.Result.Value, Found: rp.Result.Found, Ok: rp.Result.OK}, nil
 		case host.StatusNotLeader:
 			return &pb.Response{Status: pb.Status_NOT_LEADER, LeaderId: rp.Leader}, nil

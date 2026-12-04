@@ -44,6 +44,20 @@ func TestBugStaleReads(t *testing.T) {
 	})
 }
 
+// Sharding: the old owner keeps serving a shard it handed off.
+func TestBugShardServeAfterHandoff(t *testing.T) {
+	expectCaught(t, "sharded", 200, "linearizability", func(o *Options) {
+		o.ShardBugs.ServeAfterHandoff = true
+	})
+}
+
+// Sharding: client sessions do not move with the shard.
+func TestBugShardDropSessions(t *testing.T) {
+	expectCaught(t, "sharded", 500, "EXACTLY-ONCE", func(o *Options) {
+		o.ShardBugs.DropSessions = true
+	})
+}
+
 // Acknowledging appends before fsync loses committed entries in a crash.
 func TestBugLazyFsync(t *testing.T) {
 	expectCaught(t, "crash", 500, "SAFETY", func(o *Options) {
